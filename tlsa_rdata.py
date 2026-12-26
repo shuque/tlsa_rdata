@@ -6,12 +6,15 @@ parameters.
 Author: Shumon Huque <shuque@gmail.com>
 """
 
+import sys
 import argparse
 import hashlib
-import M2Crypto
+from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
 
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __description__ = f"""\
 Version {__version__}
 Generate DNS TLSA record data from X.509 certificate and parameters."""
@@ -47,18 +50,25 @@ def compute_hash(func, string):
 
 
 def certfile_to_certobj(filename):
-    """convert cert file to M2Crypto X509 object"""
+    """convert PEM cert file to cryptography X509 Certificate object
 
-    return M2Crypto.X509.load_cert(filename)
+    If the file holds more than one certificate (e.g. a chain), the
+    first one is used.
+    """
+
+    with open(filename, 'rb') as certfile:
+        return x509.load_pem_x509_certificate(certfile.read())
 
 
 def get_certdata(certobj, sel):
     """given selector, return certificate data in binary (DER) form"""
 
     if sel == 0:
-        certdata = certobj.as_der()
+        certdata = certobj.public_bytes(serialization.Encoding.DER)
     elif sel == 1:
-        certdata = certobj.get_pubkey().as_der()
+        certdata = certobj.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo)
     else:
         raise ValueError("selector type %d not recognized" % sel)
     return certdata
@@ -91,7 +101,12 @@ def get_rdata(certfile, cusage, selector, matchtype):
 if __name__ == '__main__':
 
     args = process_arguments()
-    print(get_rdata(args.filename,
-                    args.usage,
-                    args.selector,
-                    args.matchtype))
+    try:
+        print(get_rdata(args.filename,
+                        args.usage,
+                        args.selector,
+                        args.matchtype))
+    except (OSError, ValueError, UnsupportedAlgorithm) as error:
+        print("tlsa_rdata: {}: {}".format(args.filename, error),
+              file=sys.stderr)
+        sys.exit(1)
